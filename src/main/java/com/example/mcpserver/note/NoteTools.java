@@ -2,6 +2,7 @@ package com.example.mcpserver.note;
 
 import org.springframework.ai.mcp.annotation.McpTool;
 import org.springframework.ai.mcp.annotation.McpToolParam;
+import org.springframework.ai.mcp.annotation.context.McpSyncRequestContext;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,17 +26,20 @@ public class NoteTools {
     public NoteDto addNote(
             @McpToolParam(description = "Short title of the note", required = true) String title,
             @McpToolParam(description = "Body text of the note", required = true) String content,
-            @McpToolParam(description = "Optional single-word tag, e.g. work, personal, idea", required = false) String tag) {
+            @McpToolParam(description = "Optional single-word tag, e.g. work, personal, idea", required = false) String tag,
+            McpSyncRequestContext ctx) {
         if (title == null || title.isBlank()) {
             throw new IllegalArgumentException("title must not be empty");
         }
+        ctx.info("Going to create new ticket");
         Note saved = repository.save(new Note(title.trim(), content, tag));
         return NoteDto.from(saved);
     }
 
     @McpTool(name = "listNotes", description = "List all notes, pinned notes first, then most recently updated.")
     @Transactional(readOnly = true)
-    public List<NoteDto> listNotes() {
+    public List<NoteDto> listNotes(McpSyncRequestContext ctx) {
+        ctx.info("Going to Get Listtttt ticket");
         return repository.findAllByOrderByPinnedDescUpdatedAtDesc().stream().map(NoteDto::from).toList();
     }
 
