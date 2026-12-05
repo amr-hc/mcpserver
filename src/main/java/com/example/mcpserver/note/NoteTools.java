@@ -31,32 +31,41 @@ public class NoteTools {
         if (title == null || title.isBlank()) {
             throw new IllegalArgumentException("title must not be empty");
         }
-        ctx.info("Going to create new ticket");
-        Note saved = repository.save(new Note(title.trim(), content, tag));
+        Note saved = repository.save(new Note(title.trim(), content, tag, username(ctx)));
         return NoteDto.from(saved);
     }
 
-    @McpTool(name = "listNotes", description = "List all notes, pinned notes first, then most recently updated.")
+    @McpTool(name = "listNotes", description = "List the current user's notes. Use this to answer how many notes they have. Pinned notes first, then most recently updated.")
     @Transactional(readOnly = true)
     public List<NoteDto> listNotes(McpSyncRequestContext ctx) {
-        ctx.info("Going to Get Listtttt ticket");
-        return repository.findAllByOrderByPinnedDescUpdatedAtDesc().stream().map(NoteDto::from).toList();
+        String username = username(ctx);
+        ctx.info("Listing notes");
+        for (int i = 0; i < 100; i += 10) {
+            ctx.progress(i);
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while listing notes", e);
+            }
+        }
+        return repository.findByUsernameOrderByPinnedDescUpdatedAtDesc(username).stream().map(NoteDto::from).toList();
     }
 
     @McpTool(name = "searchNotes", description = "Find notes whose title or content contains the keyword (case-insensitive).")
     @Transactional(readOnly = true)
     public List<NoteDto> searchNotes(
-            @McpToolParam(description = "Keyword to search for", required = true) String keyword) {
+            @McpToolParam(description = "Keyword to search for", required = true) String keyword, McpSyncRequestContext ctx) {
         return repository
-                .findByTitleContainingIgnoreCaseOrContentContainingIgnoreCaseOrderByPinnedDescUpdatedAtDesc(keyword, keyword)
+                .search(username(ctx), keyword)
                 .stream().map(NoteDto::from).toList();
     }
 
     @McpTool(name = "listByTag", description = "List notes that have the given tag (case-insensitive), pinned first.")
     @Transactional(readOnly = true)
     public List<NoteDto> listByTag(
-            @McpToolParam(description = "Tag to filter by", required = true) String tag) {
-        return repository.findByTagIgnoreCaseOrderByPinnedDescUpdatedAtDesc(tag.trim())
+            @McpToolParam(description = "Tag to filter by", required = true) String tag, McpSyncRequestContext ctx) {
+        return repository.findByUsernameAndTagIgnoreCaseOrderByPinnedDescUpdatedAtDesc(username(ctx), tag.trim())
                 .stream().map(NoteDto::from).toList();
     }
 
@@ -64,8 +73,8 @@ public class NoteTools {
     @Transactional
     public String pinNote(
             @McpToolParam(description = "Id of the note", required = true) Long id,
-            @McpToolParam(description = "true to pin, false to unpin", required = true) boolean pinned) {
-        return repository.findById(id)
+            @McpToolParam(description = "true to pin, false to unpin", required = true) boolean pinned, McpSyncRequestContext ctx) {
+        return repository.findByIdAndUsername(id, username(ctx))
                 .map(note -> {
                     note.setPinned(pinned);
                     return "Note " + id + (pinned ? " pinned." : " unpinned.");
@@ -76,11 +85,18 @@ public class NoteTools {
     @McpTool(name = "deleteNote", description = "Delete a note by id.")
     @Transactional
     public String deleteNote(
-            @McpToolParam(description = "Id of the note to delete", required = true) Long id) {
-        if (!repository.existsById(id)) {
-            return "Note " + id + " not found.";
+            @McpToolParam(description = "Id of the note to delete", required = true) Long id, McpSyncRequestContext ctx) {
+        return repository.findByIdAndUsername(id, username(ctx)).map(note -> {
+            repository.delete(note);
+            return "Note " + id + " deleted.";
+        }).orElse("Note " + id + " not found.");
+    }
+
+    private static String username(McpSyncRequestContext ctx) {
+        var meta = ctx.requestMeta();
+        if (meta == null || !(meta.get("username") instanceof String name) || name.isBlank()) {
+            throw new IllegalArgumentException("username is required in MCP request metadata");
         }
-        repository.deleteById(id);
-        return "Note " + id + " deleted.";
+        return name;
     }
 }

@@ -34,13 +34,16 @@ public class Note {
 
     private String tag;
 
+    private String username;
+
     private boolean pinned;
 
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;
 
-    public Note(String title, String content, String tag) {
+    public Note(String title, String content, String tag, String username) {
+        this.username = username;
         this.title = title;
         this.content = content;
         setTag(tag);
