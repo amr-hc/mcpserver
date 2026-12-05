@@ -5,7 +5,7 @@ import org.springframework.ai.mcp.annotation.McpToolParam;
 import org.springframework.ai.mcp.annotation.context.McpSyncRequestContext;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
+import io.modelcontextprotocol.spec.McpSchema;
 import java.util.List;
 
 /**
@@ -31,7 +31,31 @@ public class NoteTools {
         if (title == null || title.isBlank()) {
             throw new IllegalArgumentException("title must not be empty");
         }
-        Note saved = repository.save(new Note(title.trim(), content, tag, username(ctx)));
+        
+        String finalContent = content;
+
+        if (ctx.sampleEnabled()) {
+
+            var result = ctx.sample(spec -> spec
+                    .systemPrompt("""
+                        You are a professional writing assistant.
+                        Improve the note's grammar, clarity and structure.
+                        Preserve the original meaning and language.
+                        Do not add new information.
+                        Return only the improved note.
+                        """)
+                    .message(content)
+            );
+
+            if (result.content() instanceof McpSchema.TextContent text
+                    && !text.text().isBlank()) {
+
+                finalContent = text.text();
+            }
+        }
+
+
+        Note saved = repository.save(new Note(title.trim(), finalContent, tag, username(ctx)));
         return NoteDto.from(saved);
     }
 
