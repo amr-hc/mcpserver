@@ -1,12 +1,14 @@
 package com.example.mcpserver.note;
 
+import io.modelcontextprotocol.spec.McpSchema;
 import org.springframework.ai.mcp.annotation.McpTool;
 import org.springframework.ai.mcp.annotation.McpToolParam;
 import org.springframework.ai.mcp.annotation.context.McpSyncRequestContext;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import io.modelcontextprotocol.spec.McpSchema;
+
 import java.util.List;
+import java.util.Map;
 
 /**
  * MCP tools for a simple personal notes store. Each method annotated with
@@ -21,9 +23,11 @@ public class NoteTools {
         this.repository = repository;
     }
 
-    @McpTool(name = "addNote", description = "Create a new note. Returns the saved note with its id.")
-    @Transactional
-    public NoteDto addNote(
+    @McpTool(name = "addNote", description = """
+            Create a new note. Pass the user's original wording as the content. Returns the saved note with its id,
+            or saved=false if the user did not approve saving it. Do not retry a cancelled save.
+            """)
+    public Object addNote(
             @McpToolParam(description = "Short title of the note", required = true) String title,
             @McpToolParam(description = "Body text of the note", required = true) String content,
             @McpToolParam(description = "Optional single-word tag, e.g. work, personal, idea", required = false) String tag,
@@ -31,32 +35,37 @@ public class NoteTools {
         if (title == null || title.isBlank()) {
             throw new IllegalArgumentException("title must not be empty");
         }
-        
-        String finalContent = content;
-
-        if (ctx.sampleEnabled()) {
-
-            var result = ctx.sample(spec -> spec
-                    .systemPrompt("""
-                        You are a professional writing assistant.
-                        Improve the note's grammar, clarity and structure.
-                        Preserve the original meaning and language.
-                        Do not add new information.
-                        Return only the improved note.
-                        """)
-                    .message(content)
-            );
-
-            if (result.content() instanceof McpSchema.TextContent text
-                    && !text.text().isBlank()) {
-
-                finalContent = text.text();
+        String username = username(ctx);
+        String finalContent = improveContent(ctx, content);
+        if (ctx.elicitEnabled()) {
+            var reply = ctx.elicit(spec -> spec.message("Save this note?\n\n" + finalContent), SaveApproval.class);
+            if (reply.action() != McpSchema.ElicitResult.Action.ACCEPT
+                    || reply.structuredContent() == null || !reply.structuredContent().approved()) {
+                return Map.of("saved", false, "message", "The note was not approved.");
             }
         }
 
+        return NoteDto.from(repository.save(new Note(title.trim(), finalContent, tag, username)));
+    }
 
-        Note saved = repository.save(new Note(title.trim(), finalContent, tag, username(ctx)));
-        return NoteDto.from(saved);
+    public record SaveApproval(boolean approved) {}
+
+    private String improveContent(McpSyncRequestContext ctx, String content) {
+        if (content == null || content.isBlank() || !ctx.sampleEnabled()) {
+            return content;
+        }
+        var result = ctx.sample(spec -> spec.systemPrompt("""
+                You are a professional writing assistant.
+                Improve the note's grammar, clarity and structure.
+                Preserve the original meaning and language.
+                Do not add new information.
+                Return only the improved note.
+                """).message(content));
+        if (result.content() instanceof McpSchema.TextContent text
+                && !text.text().isBlank() && !text.text().strip().equals(content.strip())) {
+            return text.text();
+        }
+        return content;
     }
 
     @McpTool(name = "listNotes", description = "List the current user's notes. Use this to answer how many notes they have. Pinned notes first, then most recently updated.")
